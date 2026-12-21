@@ -41,6 +41,20 @@ go vet ./...
 go test -race ./...
 ```
 
+## PostgreSQL local
+
+Docker Compose levanta PostgreSQL en `localhost:54329`:
+
+```powershell
+docker compose up -d --wait postgres
+$env:DATABASE_URL = "postgres://hookforge:hookforge@localhost:54329/hookforge?sslmode=disable"
+go test -tags=integration ./internal/events
+go run ./cmd/hookforge
+docker compose down
+```
+
+El test de integración verifica conexión, migraciones idempotentes y persistencia/lectura de un evento. `docker compose down` conserva el volumen local; usa `docker compose down -v` solo si quieres borrar los datos de desarrollo.
+
 ## Arquitectura inicial
 
 ```text

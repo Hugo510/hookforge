@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: hookforge
+      POSTGRES_USER: hookforge
+      POSTGRES_PASSWORD: hookforge
+    ports:
+      - "54329:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hookforge -d hookforge"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    volumes:
+      - hookforge_pgdata:/var/lib/postgresql/data
+
+volumes:
+  hookforge_pgdata:
