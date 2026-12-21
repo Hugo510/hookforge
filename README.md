@@ -1,0 +1,69 @@
+# hookforge
+
+Backend modular para recibir eventos y preparar su entrega asíncrona mediante webhooks.
+
+## Estado
+
+Primera vertical slice: servidor HTTP ejecutable, creación/consulta de eventos, health checks, configuración por entorno y apagado graceful.
+
+## Ejecutar
+
+Requisitos: Go 1.24.1 o posterior.
+
+```powershell
+go run ./cmd/hookforge
+```
+
+Endpoints iniciales:
+
+```powershell
+curl http://localhost:8080/healthz
+curl http://localhost:8080/readyz
+
+curl -X POST http://localhost:8080/v1/events `
+  -H "Content-Type: application/json" `
+  -d '{"type":"invoice.created","data":{"amount":100}}'
+```
+
+Configuración:
+
+- `PORT`: puerto HTTP; default `8080`.
+- `APP_ENV`: entorno; default `development`.
+- `SHUTDOWN_TIMEOUT`: tiempo máximo de apagado; default `10s`.
+
+## Desarrollo
+
+```powershell
+gofmt -w cmd internal
+go test ./...
+go vet ./...
+go test -race ./...
+```
+
+## Arquitectura inicial
+
+```text
+cmd/hookforge/       composición del proceso y graceful shutdown
+internal/config/     configuración por variables de entorno
+internal/api/        HTTP handlers, errores y middleware de logging
+internal/events/     dominio de eventos y contrato de persistencia
+```
+
+El almacenamiento actual es en memoria detrás de la interfaz `events.Store`. El siguiente paso será implementar PostgreSQL sin acoplar los handlers al motor de persistencia.
+
+## Roadmap
+
+- [x] API HTTP base y health checks
+- [x] Crear y consultar eventos
+- [x] Contrato de persistencia intercambiable
+- [ ] Persistencia PostgreSQL y migraciones
+- [ ] Tenants, usuarios y RBAC
+- [ ] Outbox transaccional
+- [ ] Workers de entrega y reintentos
+- [ ] Dead-letter queue
+- [ ] Firmas HMAC e idempotency keys
+- [ ] Métricas y OpenAPI
+
+## Licencia
+
+MIT. Consulta [LICENSE](LICENSE).
