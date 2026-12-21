@@ -10,6 +10,7 @@ import (
 // Config contains process-level configuration for hookforge.
 type Config struct {
 	Address         string
+	DatabaseURL     string
 	Environment     string
 	ShutdownTimeout time.Duration
 }
@@ -28,6 +29,7 @@ func Load() (Config, error) {
 
 	return Config{
 		Address:         ":" + port,
+		DatabaseURL:     os.Getenv("DATABASE_URL"),
 		Environment:     valueOrDefault("APP_ENV", "development"),
 		ShutdownTimeout: shutdownTimeout,
 	}, nil

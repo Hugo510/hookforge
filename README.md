@@ -17,10 +17,10 @@ go run ./cmd/hookforge
 Endpoints iniciales:
 
 ```powershell
-curl http://localhost:8080/healthz
-curl http://localhost:8080/readyz
+curl.exe http://localhost:8080/healthz
+curl.exe http://localhost:8080/readyz
 
-curl -X POST http://localhost:8080/v1/events `
+curl.exe -X POST http://localhost:8080/v1/events `
   -H "Content-Type: application/json" `
   -d '{"type":"invoice.created","data":{"amount":100}}'
 ```
@@ -30,6 +30,7 @@ Configuración:
 - `PORT`: puerto HTTP; default `8080`.
 - `APP_ENV`: entorno; default `development`.
 - `SHUTDOWN_TIMEOUT`: tiempo máximo de apagado; default `10s`.
+- `DATABASE_URL`: conexión PostgreSQL opcional. Si no existe, se usa memoria.
 
 ## Desarrollo
 
@@ -49,14 +50,14 @@ internal/api/        HTTP handlers, errores y middleware de logging
 internal/events/     dominio de eventos y contrato de persistencia
 ```
 
-El almacenamiento actual es en memoria detrás de la interfaz `events.Store`. El siguiente paso será implementar PostgreSQL sin acoplar los handlers al motor de persistencia.
+El almacenamiento en memoria es el fallback local. Con `DATABASE_URL`, hookforge conecta a PostgreSQL y ejecuta las migraciones embebidas antes de iniciar el servidor.
 
 ## Roadmap
 
 - [x] API HTTP base y health checks
 - [x] Crear y consultar eventos
 - [x] Contrato de persistencia intercambiable
-- [ ] Persistencia PostgreSQL y migraciones
+- [x] Persistencia PostgreSQL y migraciones
 - [ ] Tenants, usuarios y RBAC
 - [ ] Outbox transaccional
 - [ ] Workers de entrega y reintentos

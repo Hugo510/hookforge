@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -27,9 +28,32 @@ func run() error {
 		return err
 	}
 
+	store := events.Store(events.NewMemoryStore())
+	var db *sql.DB
+	if cfg.DatabaseURL != "" {
+		db, err = sql.Open("pgx", cfg.DatabaseURL)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+
+		databaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := db.PingContext(databaseCtx); err != nil {
+			return err
+		}
+		if err := events.Migrate(databaseCtx, db); err != nil {
+			return err
+		}
+		store = events.NewPostgresStore(db)
+		slog.Info("using PostgreSQL event store")
+	} else {
+		slog.Warn("DATABASE_URL is not configured; using in-memory event store")
+	}
+
 	server := &http.Server{
 		Addr:              cfg.Address,
-		Handler:           api.NewHandler(events.NewMemoryStore()),
+		Handler:           api.NewHandler(store),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
