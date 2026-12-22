@@ -12,6 +12,8 @@ import (
 
 const maxEventTypeLength = 100
 
+var ErrIdempotencyConflict = fmt.Errorf("idempotency key was used with a different request")
+
 // Event is an event accepted by hookforge.
 type Event struct {
 	ID        string          `json:"id"`
@@ -29,14 +31,27 @@ type Store interface {
 	Get(context.Context, string, string) (Event, bool, error)
 }
 
+type IdempotencyStore interface {
+	CreateIdempotent(context.Context, Event, string, string) (Event, bool, error)
+}
+
 // MemoryStore is a concurrency-safe development store.
 type MemoryStore struct {
-	mu     sync.RWMutex
-	events map[string]Event
+	mu          sync.RWMutex
+	events      map[string]Event
+	idempotency map[string]idempotencyRecord
+}
+
+type idempotencyRecord struct {
+	requestHash string
+	eventID     string
 }
 
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{events: make(map[string]Event)}
+	return &MemoryStore{
+		events:      make(map[string]Event),
+		idempotency: make(map[string]idempotencyRecord),
+	}
 }
 
 func (s *MemoryStore) Create(_ context.Context, event Event) error {
@@ -57,6 +72,21 @@ func (s *MemoryStore) Get(_ context.Context, tenantID, id string) (Event, bool, 
 		return Event{}, false, nil
 	}
 	return event, ok, nil
+}
+
+func (s *MemoryStore) CreateIdempotent(_ context.Context, event Event, key, requestHash string) (Event, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	compositeKey := event.TenantID + "\x00" + key
+	if record, exists := s.idempotency[compositeKey]; exists {
+		if record.requestHash != requestHash {
+			return Event{}, false, ErrIdempotencyConflict
+		}
+		return s.events[record.eventID], false, nil
+	}
+	s.events[event.ID] = event
+	s.idempotency[compositeKey] = idempotencyRecord{requestHash: requestHash, eventID: event.ID}
+	return event, true, nil
 }
 
 func NewID() (string, error) {

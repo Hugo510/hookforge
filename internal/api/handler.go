@@ -1,7 +1,12 @@
 package api
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -42,8 +47,17 @@ func (h *Handler) events(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 
+	body, err := io.ReadAll(io.LimitReader(request.Body, 1<<20+1))
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, "could not read request body")
+		return
+	}
+	if len(body) > 1<<20 {
+		writeError(writer, http.StatusRequestEntityTooLarge, "request body is too large")
+		return
+	}
 	var input createEventRequest
-	decoder := json.NewDecoder(request.Body)
+	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
 		writeError(writer, http.StatusBadRequest, "request body must be valid JSON")
@@ -67,12 +81,38 @@ func (h *Handler) events(writer http.ResponseWriter, request *http.Request) {
 		writeError(writer, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := h.store.Create(request.Context(), event); err != nil {
+	idempotencyKey := strings.TrimSpace(request.Header.Get("Idempotency-Key"))
+	created := true
+	if idempotencyKey != "" {
+		if len(idempotencyKey) > 255 {
+			writeError(writer, http.StatusBadRequest, "Idempotency-Key must be at most 255 characters")
+			return
+		}
+		idempotentStore, ok := h.store.(events.IdempotencyStore)
+		if !ok {
+			writeError(writer, http.StatusInternalServerError, "idempotency is not supported by this store")
+			return
+		}
+		hash := sha256.Sum256(body)
+		event, created, err = idempotentStore.CreateIdempotent(request.Context(), event, idempotencyKey, fmt.Sprintf("%x", hash[:]))
+		if errors.Is(err, events.ErrIdempotencyConflict) {
+			writeError(writer, http.StatusConflict, err.Error())
+			return
+		}
+		if err != nil {
+			writeError(writer, http.StatusInternalServerError, "could not store idempotent event")
+			return
+		}
+	} else if err := h.store.Create(request.Context(), event); err != nil {
 		writeError(writer, http.StatusInternalServerError, "could not store event")
 		return
 	}
 
-	writeJSON(writer, http.StatusCreated, event)
+	status := http.StatusCreated
+	if !created {
+		status = http.StatusOK
+	}
+	writeJSON(writer, status, event)
 }
 
 func (h *Handler) eventByID(writer http.ResponseWriter, request *http.Request) {

@@ -34,7 +34,7 @@ Configuración:
 - `HOOKFORGE_API_KEY`: API key opcional para proteger `/v1/events`.
 - `HOOKFORGE_TENANT_ID`: tenant asociado a esa API key; default `local`.
 
-Cuando `HOOKFORGE_API_KEY` está configurada, agrega `-H "X-API-Key: ..."` a las rutas `/v1/events`.
+Cuando `HOOKFORGE_API_KEY` está configurada, agrega `-H "X-API-Key: ..."` a las rutas `/v1/events`. Puedes enviar `Idempotency-Key` para que un reintento seguro devuelva el mismo evento en lugar de crear un duplicado.
 
 ## Desarrollo
 
@@ -77,6 +77,7 @@ El almacenamiento en memoria es el fallback local. Con `DATABASE_URL`, hookforge
 - [x] Contrato de persistencia intercambiable
 - [x] Persistencia PostgreSQL y migraciones
 - [x] Contexto de tenant y autenticación por API key
+- [x] Idempotency keys para reintentos seguros
 - [ ] Usuarios y RBAC
 - [ ] Outbox transaccional
 - [ ] Workers de entrega y reintentos

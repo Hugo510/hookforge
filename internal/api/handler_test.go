@@ -91,3 +91,43 @@ func TestAPIKeyAndTenantIsolation(t *testing.T) {
 		t.Fatalf("cross-tenant status = %d, want %d", isolated.Code, http.StatusNotFound)
 	}
 }
+
+func TestIdempotencyKeyReplaysSameEvent(t *testing.T) {
+	handler := NewHandler(events.NewMemoryStore())
+	body := `{"type":"invoice.created","data":{"amount":100}}`
+
+	first := httptest.NewRequest(http.MethodPost, "/v1/events", strings.NewReader(body))
+	first.Header.Set("Idempotency-Key", "invoice-100")
+	firstResponse := httptest.NewRecorder()
+	handler.ServeHTTP(firstResponse, first)
+	if firstResponse.Code != http.StatusCreated {
+		t.Fatalf("first status = %d, want %d", firstResponse.Code, http.StatusCreated)
+	}
+	var original events.Event
+	if err := json.NewDecoder(firstResponse.Body).Decode(&original); err != nil {
+		t.Fatal(err)
+	}
+
+	replay := httptest.NewRequest(http.MethodPost, "/v1/events", strings.NewReader(body))
+	replay.Header.Set("Idempotency-Key", "invoice-100")
+	replayResponse := httptest.NewRecorder()
+	handler.ServeHTTP(replayResponse, replay)
+	if replayResponse.Code != http.StatusOK {
+		t.Fatalf("replay status = %d, want %d", replayResponse.Code, http.StatusOK)
+	}
+	var repeated events.Event
+	if err := json.NewDecoder(replayResponse.Body).Decode(&repeated); err != nil {
+		t.Fatal(err)
+	}
+	if repeated.ID != original.ID {
+		t.Fatalf("replay ID = %q, want %q", repeated.ID, original.ID)
+	}
+
+	conflict := httptest.NewRequest(http.MethodPost, "/v1/events", strings.NewReader(`{"type":"invoice.created","data":{"amount":200}}`))
+	conflict.Header.Set("Idempotency-Key", "invoice-100")
+	conflictResponse := httptest.NewRecorder()
+	handler.ServeHTTP(conflictResponse, conflict)
+	if conflictResponse.Code != http.StatusConflict {
+		t.Fatalf("conflict status = %d, want %d", conflictResponse.Code, http.StatusConflict)
+	}
+}
