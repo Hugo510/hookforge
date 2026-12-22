@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -33,6 +34,7 @@ func NewHandlerWithAuth(store events.Store, auth AuthConfig) http.Handler {
 	mux.HandleFunc("/readyz", handler.ready)
 	mux.Handle("/v1/events", auth.Require(http.HandlerFunc(handler.events)))
 	mux.Handle("/v1/events/", auth.Require(http.HandlerFunc(handler.eventByID)))
+	mux.Handle("/v1/destinations", auth.Require(http.HandlerFunc(handler.destinations)))
 	return requestLogging(mux)
 }
 
@@ -94,7 +96,11 @@ func (h *Handler) events(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 		hash := sha256.Sum256(body)
-		event, created, err = idempotentStore.CreateIdempotent(request.Context(), event, idempotencyKey, fmt.Sprintf("%x", hash[:]))
+		if outboxStore, ok := h.store.(events.IdempotencyOutboxStore); ok {
+			event, created, err = outboxStore.CreateIdempotentWithOutbox(request.Context(), event, idempotencyKey, fmt.Sprintf("%x", hash[:]))
+		} else {
+			event, created, err = idempotentStore.CreateIdempotent(request.Context(), event, idempotencyKey, fmt.Sprintf("%x", hash[:]))
+		}
 		if errors.Is(err, events.ErrIdempotencyConflict) {
 			writeError(writer, http.StatusConflict, err.Error())
 			return
@@ -103,9 +109,16 @@ func (h *Handler) events(writer http.ResponseWriter, request *http.Request) {
 			writeError(writer, http.StatusInternalServerError, "could not store idempotent event")
 			return
 		}
-	} else if err := h.store.Create(request.Context(), event); err != nil {
-		writeError(writer, http.StatusInternalServerError, "could not store event")
-		return
+	} else {
+		if outboxStore, ok := h.store.(events.OutboxStore); ok {
+			err = outboxStore.CreateWithOutbox(request.Context(), event)
+		} else {
+			err = h.store.Create(request.Context(), event)
+		}
+		if err != nil {
+			writeError(writer, http.StatusInternalServerError, "could not store event")
+			return
+		}
 	}
 
 	status := http.StatusCreated
@@ -113,6 +126,66 @@ func (h *Handler) events(writer http.ResponseWriter, request *http.Request) {
 		status = http.StatusOK
 	}
 	writeJSON(writer, status, event)
+}
+
+type createDestinationRequest struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+func (h *Handler) destinations(writer http.ResponseWriter, request *http.Request) {
+	destinationStore, ok := h.store.(events.DestinationStore)
+	if !ok {
+		writeError(writer, http.StatusNotImplemented, "destinations are not supported by this store")
+		return
+	}
+	tenantID := tenantIDFromContext(request.Context())
+	switch request.Method {
+	case http.MethodPost:
+		body, err := io.ReadAll(io.LimitReader(request.Body, 1<<16+1))
+		if err != nil || len(body) > 1<<16 {
+			writeError(writer, http.StatusBadRequest, "could not read request body")
+			return
+		}
+		var input createDestinationRequest
+		decoder := json.NewDecoder(bytes.NewReader(body))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil {
+			writeError(writer, http.StatusBadRequest, "request body must be valid JSON")
+			return
+		}
+		destinationURL, err := url.ParseRequestURI(strings.TrimSpace(input.URL))
+		if err != nil || (destinationURL.Scheme != "http" && destinationURL.Scheme != "https") || destinationURL.Host == "" {
+			writeError(writer, http.StatusBadRequest, "destination URL must be a valid http or https URL")
+			return
+		}
+		id, err := events.NewID()
+		if err != nil {
+			writeError(writer, http.StatusInternalServerError, "could not create destination")
+			return
+		}
+		destination := events.Destination{
+			ID: id, TenantID: tenantID, Name: strings.TrimSpace(input.Name), URL: strings.TrimSpace(input.URL), Enabled: true, CreatedAt: time.Now().UTC(),
+		}
+		if err := events.ValidateDestination(destination); err != nil {
+			writeError(writer, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := destinationStore.CreateDestination(request.Context(), destination); err != nil {
+			writeError(writer, http.StatusInternalServerError, "could not store destination")
+			return
+		}
+		writeJSON(writer, http.StatusCreated, destination)
+	case http.MethodGet:
+		destinations, err := destinationStore.ListDestinations(request.Context(), tenantID)
+		if err != nil {
+			writeError(writer, http.StatusInternalServerError, "could not list destinations")
+			return
+		}
+		writeJSON(writer, http.StatusOK, destinations)
+	default:
+		writeError(writer, http.StatusMethodNotAllowed, "method not allowed")
+	}
 }
 
 func (h *Handler) eventByID(writer http.ResponseWriter, request *http.Request) {

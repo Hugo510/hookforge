@@ -8,7 +8,7 @@ Primera vertical slice: servidor HTTP ejecutable, creación/consulta de eventos,
 
 ## Ejecutar
 
-Requisitos: Go 1.24.1 o posterior.
+Requisitos: Go 1.27.5 o posterior.
 
 ```powershell
 go run ./cmd/hookforge
@@ -35,6 +35,18 @@ Configuración:
 - `HOOKFORGE_TENANT_ID`: tenant asociado a esa API key; default `local`.
 
 Cuando `HOOKFORGE_API_KEY` está configurada, agrega `-H "X-API-Key: ..."` a las rutas `/v1/events`. Puedes enviar `Idempotency-Key` para que un reintento seguro devuelva el mismo evento en lugar de crear un duplicado.
+
+Puedes registrar destinos webhook por tenant:
+
+```powershell
+curl.exe -X POST http://localhost:8080/v1/destinations `
+  -H "Content-Type: application/json" `
+  -d '{"name":"Billing","url":"https://example.com/hooks"}'
+
+curl.exe http://localhost:8080/v1/destinations
+```
+
+Cada evento nuevo crea entregas `pending` en el outbox para los destinos habilitados del tenant. El worker de entrega y los reintentos se implementarán en el siguiente milestone.
 
 ## Desarrollo
 
@@ -78,11 +90,11 @@ El almacenamiento en memoria es el fallback local. Con `DATABASE_URL`, hookforge
 - [x] Persistencia PostgreSQL y migraciones
 - [x] Contexto de tenant y autenticación por API key
 - [x] Idempotency keys para reintentos seguros
+- [x] Destinos webhook y outbox transaccional
 - [ ] Usuarios y RBAC
-- [ ] Outbox transaccional
 - [ ] Workers de entrega y reintentos
 - [ ] Dead-letter queue
-- [ ] Firmas HMAC e idempotency keys
+- [ ] Firmas HMAC
 - [ ] Métricas y OpenAPI
 
 ## Licencia
