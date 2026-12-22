@@ -1,6 +1,6 @@
 module github.com/Hugo510/hookforge
 
-go 1.24.1
+go 1.27.5
 
 require github.com/jackc/pgx/v5 v5.8.0
 
