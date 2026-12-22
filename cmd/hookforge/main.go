@@ -53,7 +53,7 @@ func run() error {
 
 	server := &http.Server{
 		Addr:              cfg.Address,
-		Handler:           api.NewHandler(store),
+		Handler:           api.NewHandlerWithAuth(store, api.AuthConfig{APIKey: cfg.APIKey, TenantID: cfg.TenantID}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}

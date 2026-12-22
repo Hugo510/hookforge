@@ -15,6 +15,10 @@ type Handler struct {
 }
 
 func NewHandler(store events.Store) http.Handler {
+	return NewHandlerWithAuth(store, AuthConfig{})
+}
+
+func NewHandlerWithAuth(store events.Store, auth AuthConfig) http.Handler {
 	if store == nil {
 		panic("api.NewHandler: nil event store")
 	}
@@ -22,8 +26,8 @@ func NewHandler(store events.Store) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", handler.health)
 	mux.HandleFunc("/readyz", handler.ready)
-	mux.HandleFunc("/v1/events", handler.events)
-	mux.HandleFunc("/v1/events/", handler.eventByID)
+	mux.Handle("/v1/events", auth.Require(http.HandlerFunc(handler.events)))
+	mux.Handle("/v1/events/", auth.Require(http.HandlerFunc(handler.eventByID)))
 	return requestLogging(mux)
 }
 
@@ -53,6 +57,7 @@ func (h *Handler) events(writer http.ResponseWriter, request *http.Request) {
 	}
 	event := events.Event{
 		ID:        id,
+		TenantID:  tenantIDFromContext(request.Context()),
 		Type:      strings.TrimSpace(input.Type),
 		Data:      input.Data,
 		Status:    "accepted",
@@ -80,7 +85,7 @@ func (h *Handler) eventByID(writer http.ResponseWriter, request *http.Request) {
 		writeError(writer, http.StatusNotFound, "event not found")
 		return
 	}
-	event, found, err := h.store.Get(request.Context(), id)
+	event, found, err := h.store.Get(request.Context(), tenantIDFromContext(request.Context()), id)
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, "could not retrieve event")
 		return

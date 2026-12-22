@@ -31,6 +31,10 @@ Configuración:
 - `APP_ENV`: entorno; default `development`.
 - `SHUTDOWN_TIMEOUT`: tiempo máximo de apagado; default `10s`.
 - `DATABASE_URL`: conexión PostgreSQL opcional. Si no existe, se usa memoria.
+- `HOOKFORGE_API_KEY`: API key opcional para proteger `/v1/events`.
+- `HOOKFORGE_TENANT_ID`: tenant asociado a esa API key; default `local`.
+
+Cuando `HOOKFORGE_API_KEY` está configurada, agrega `-H "X-API-Key: ..."` a las rutas `/v1/events`.
 
 ## Desarrollo
 
@@ -72,7 +76,8 @@ El almacenamiento en memoria es el fallback local. Con `DATABASE_URL`, hookforge
 - [x] Crear y consultar eventos
 - [x] Contrato de persistencia intercambiable
 - [x] Persistencia PostgreSQL y migraciones
-- [ ] Tenants, usuarios y RBAC
+- [x] Contexto de tenant y autenticación por API key
+- [ ] Usuarios y RBAC
 - [ ] Outbox transaccional
 - [ ] Workers de entrega y reintentos
 - [ ] Dead-letter queue

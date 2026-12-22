@@ -20,23 +20,23 @@ func NewPostgresStore(db *sql.DB) *PostgresStore {
 
 func (s *PostgresStore) Create(ctx context.Context, event Event) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO events (id, type, data, status, created_at)
-		VALUES ($1, $2, $3, $4, $5)
-	`, event.ID, event.Type, event.Data, event.Status, event.CreatedAt)
+		INSERT INTO events (id, tenant_id, type, data, status, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+	`, event.ID, event.TenantID, event.Type, event.Data, event.Status, event.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("insert event: %w", err)
 	}
 	return nil
 }
 
-func (s *PostgresStore) Get(ctx context.Context, id string) (Event, bool, error) {
+func (s *PostgresStore) Get(ctx context.Context, tenantID, id string) (Event, bool, error) {
 	var event Event
 	var data []byte
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, type, data, status, created_at
+		SELECT id, tenant_id, type, data, status, created_at
 		FROM events
-		WHERE id = $1
-	`, id).Scan(&event.ID, &event.Type, &data, &event.Status, &event.CreatedAt)
+		WHERE tenant_id = $1 AND id = $2
+	`, tenantID, id).Scan(&event.ID, &event.TenantID, &event.Type, &data, &event.Status, &event.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Event{}, false, nil
 	}

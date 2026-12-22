@@ -15,6 +15,7 @@ const maxEventTypeLength = 100
 // Event is an event accepted by hookforge.
 type Event struct {
 	ID        string          `json:"id"`
+	TenantID  string          `json:"tenant_id"`
 	Type      string          `json:"type"`
 	Data      json.RawMessage `json:"data"`
 	Status    string          `json:"status"`
@@ -25,7 +26,7 @@ type Event struct {
 // will implement this interface in a later milestone.
 type Store interface {
 	Create(context.Context, Event) error
-	Get(context.Context, string) (Event, bool, error)
+	Get(context.Context, string, string) (Event, bool, error)
 }
 
 // MemoryStore is a concurrency-safe development store.
@@ -48,10 +49,13 @@ func (s *MemoryStore) Create(_ context.Context, event Event) error {
 	return nil
 }
 
-func (s *MemoryStore) Get(_ context.Context, id string) (Event, bool, error) {
+func (s *MemoryStore) Get(_ context.Context, tenantID, id string) (Event, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	event, ok := s.events[id]
+	if ok && event.TenantID != tenantID {
+		return Event{}, false, nil
+	}
 	return event, ok, nil
 }
 
@@ -64,6 +68,9 @@ func NewID() (string, error) {
 }
 
 func Validate(event Event) error {
+	if event.TenantID == "" {
+		return fmt.Errorf("tenant ID is required")
+	}
 	if event.Type == "" {
 		return fmt.Errorf("event type is required")
 	}

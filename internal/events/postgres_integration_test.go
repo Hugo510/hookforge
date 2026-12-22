@@ -42,6 +42,7 @@ func TestPostgresStore(t *testing.T) {
 	}
 	want := Event{
 		ID:        id,
+		TenantID:  "tenant-integration",
 		Type:      "integration.test",
 		Data:      []byte(`{"source":"postgres"}`),
 		Status:    "accepted",
@@ -52,14 +53,14 @@ func TestPostgresStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, found, err := store.Get(ctx, want.ID)
+	got, found, err := store.Get(ctx, want.TenantID, want.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !found {
 		t.Fatalf("event %q was not found", want.ID)
 	}
-	if got.ID != want.ID || got.Type != want.Type || got.Status != want.Status || string(got.Data) != string(want.Data) {
+	if got.ID != want.ID || got.TenantID != want.TenantID || got.Type != want.Type || got.Status != want.Status || string(got.Data) != string(want.Data) {
 		t.Fatalf("got event %#v, want %#v", got, want)
 	}
 }
