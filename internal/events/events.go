@@ -247,8 +247,8 @@ func ValidateDestination(destination Destination) error {
 		return fmt.Errorf("destination name must be between 1 and 100 characters")
 	}
 	parsed, err := url.ParseRequestURI(destination.URL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return fmt.Errorf("destination URL must be a valid http or https URL")
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || (parsed.Port() != "" && parsed.Port() != "443") {
+		return fmt.Errorf("destination URL must use HTTPS on port 443 without credentials")
 	}
 	return nil
 }

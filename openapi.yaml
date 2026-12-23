@@ -83,6 +83,7 @@ paths:
                 url:
                   type: string
                   format: uri
+                  description: Public HTTPS destination on port 443 without embedded credentials.
       responses:
         '201':
           description: Destination created

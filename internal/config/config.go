@@ -19,6 +19,7 @@ type Config struct {
 	TenantID        string
 	ShutdownTimeout time.Duration
 	Users           []api.User
+	SigningSecret   string
 }
 
 // Load reads configuration from environment variables.
@@ -46,6 +47,10 @@ func Load() (Config, error) {
 			keys[user.APIKey] = true
 		}
 	}
+	signingSecret := os.Getenv("HOOKFORGE_SIGNING_SECRET")
+	if signingSecret != "" && (len(signingSecret) < 32 || (len(users) == 0 && os.Getenv("HOOKFORGE_API_KEY") == "")) {
+		return Config{}, fmt.Errorf("delivery worker requires a signing secret of at least 32 bytes and API authentication")
+	}
 	return Config{
 		Address:         ":" + port,
 		APIKey:          os.Getenv("HOOKFORGE_API_KEY"),
@@ -54,6 +59,7 @@ func Load() (Config, error) {
 		TenantID:        valueOrDefault("HOOKFORGE_TENANT_ID", "local"),
 		ShutdownTimeout: shutdownTimeout,
 		Users:           users,
+		SigningSecret:   signingSecret,
 	}, nil
 }
 

@@ -73,6 +73,7 @@ func (s *PostgresStore) Claim(ctx context.Context, now time.Time) (Job, bool, er
 		return Job{}, false, err
 	}
 	var j Job
+	var data []byte
 	err = s.db.QueryRowContext(ctx, `
 		WITH candidate AS (
 			SELECT id FROM webhook_deliveries
@@ -88,10 +89,11 @@ func (s *PostgresStore) Claim(ctx context.Context, now time.Time) (Job, bool, er
 		FROM claimed c JOIN events e ON e.id=c.event_id AND e.tenant_id=c.tenant_id
 		JOIN webhook_destinations w ON w.id=c.destination_id AND w.tenant_id=c.tenant_id
 	`, now, now.Add(time.Minute), MaxAttempts).Scan(&j.ID, &j.TenantID, &j.EventID, &j.DestinationID, &j.Status, &j.Attempts, &j.AvailableAt, &j.CreatedAt, &j.LeaseUntil, &j.LastError,
-		&j.Event.ID, &j.Event.TenantID, &j.Event.Type, &j.Event.Data, &j.Event.Status, &j.Event.CreatedAt, &j.URL)
+		&j.Event.ID, &j.Event.TenantID, &j.Event.Type, &data, &j.Event.Status, &j.Event.CreatedAt, &j.URL)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Job{}, false, nil
 	}
+	j.Event.Data = data
 	return j, err == nil, err
 }
 

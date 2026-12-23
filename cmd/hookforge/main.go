@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/Hugo510/hookforge/internal/api"
@@ -51,6 +52,21 @@ func run() error {
 		slog.Warn("DATABASE_URL is not configured; using in-memory event store")
 	}
 
+	workerCtx, stopWorker := context.WithCancel(context.Background())
+	workerDone := make(chan struct{})
+	if cfg.SigningSecret != "" {
+		go func() {
+			defer close(workerDone)
+			client := events.WebhookClient()
+			defer client.CloseIdleConnections()
+			events.Worker{Store: store.(events.DeliveryStore), Client: client, Secret: cfg.SigningSecret}.Run(workerCtx)
+		}()
+	} else {
+		close(workerDone)
+		slog.Warn("delivery worker disabled; configure HOOKFORGE_SIGNING_SECRET")
+	}
+	defer func() { stopWorker(); <-workerDone }()
+
 	server := &http.Server{
 		Addr:              cfg.Address,
 		Handler:           api.NewHandlerWithAuth(store, api.AuthConfig{APIKey: cfg.APIKey, TenantID: cfg.TenantID, Users: cfg.Users}),
@@ -63,7 +79,7 @@ func run() error {
 		serverErrors <- server.ListenAndServe()
 	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	select {
 	case err := <-serverErrors:

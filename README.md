@@ -1,10 +1,10 @@
 # hookforge
 
-Backend modular para recibir eventos y preparar su entrega asíncrona mediante webhooks.
+Backend modular para recibir eventos y entregarlos de forma asíncrona mediante webhooks.
 
 ## Estado
 
-Primera vertical slice: servidor HTTP ejecutable, creación/consulta de eventos, health checks, configuración por entorno y apagado graceful.
+API HTTP multitenant, persistencia PostgreSQL, idempotencia, outbox transaccional, entrega HTTPS firmada, reintentos, dead-letter queue y métricas.
 
 ## Ejecutar
 
@@ -35,7 +35,7 @@ Configuración:
 - `HOOKFORGE_TENANT_ID`: tenant asociado a esa API key; default `local`.
 - `HOOKFORGE_USERS_JSON`: lista JSON opcional de usuarios de servicio con `name`, `api_key`, `tenant_id` y `role` (`admin`, `producer` o `reader`). Reemplaza la autenticación de clave única cuando está configurada.
 
-Cuando `HOOKFORGE_API_KEY` está configurada, agrega `-H "X-API-Key: ..."` a las rutas `/v1/events`. Puedes enviar `Idempotency-Key` para que un reintento seguro devuelva el mismo evento en lugar de crear un duplicado.
+Cuando `HOOKFORGE_API_KEY` está configurada, agrega `-H "X-API-Key: ..."` a las rutas protegidas `/v1/*` y `/metrics`. Puedes enviar `Idempotency-Key` para que un reintento seguro devuelva el mismo evento en lugar de crear un duplicado.
 
 Puedes registrar destinos webhook por tenant:
 
@@ -47,9 +47,15 @@ curl.exe -X POST http://localhost:8080/v1/destinations `
 curl.exe http://localhost:8080/v1/destinations
 ```
 
-Cada evento nuevo crea entregas `pending` en el outbox para los destinos habilitados del tenant. El worker de entrega y los reintentos se implementarán en el siguiente milestone.
+Cada evento nuevo crea entregas `pending` en el outbox para los destinos habilitados del tenant. El worker puede activarse configurando `HOOKFORGE_SIGNING_SECRET` (secreto aleatorio de al menos 32 bytes) y autenticación por API key. Los destinos deben usar HTTPS en el puerto 443.
 
-`GET /v1/deliveries` consulta las entregas del tenant y `GET /metrics` expone sus conteos por estado en formato Prometheus. Las entregas tienen una reserva temporal de un minuto, cinco intentos máximos y estado terminal `dead` cuando se agotan las reservas. La ejecución automática de envíos sigue pendiente.
+`GET /v1/deliveries` consulta las entregas del tenant y `GET /metrics` expone sus conteos por estado en formato Prometheus. El worker realiza hasta cinco intentos con backoff exponencial, reserva temporal de un minuto y estado terminal `dead` (dead-letter queue) al agotarlos. Una respuesta 2xx marca la entrega como `delivered`.
+
+La entrega tiene semántica al menos una vez, por lo que el receptor debe deduplicar mediante el encabezado `Idempotency-Key` estable. Cada destino tiene una clave derivada como HMAC-SHA256(secreto maestro, ID del destino), en bytes. El operador comparte únicamente esa clave derivada con el receptor por un canal seguro.
+
+El receptor verifica `X-Hookforge-Signature` (prefijo `sha256=` seguido de hexadecimal) calculando HMAC-SHA256 con su clave derivada sobre `timestamp + "." + deliveryID + "." + cuerpo HTTP exacto`. Comprueba también `X-Hookforge-Timestamp` con una ventana temporal breve y compara firmas en tiempo constante.
+
+Los envíos usan TLS, un timeout de diez segundos, resolución DNS seguida de conexión directa a una IP pública validada, sin proxies ni redirecciones. Los destinos privados y rangos especiales se bloquean. En producción se recomienda combinar esto con una política de salida de red.
 
 Los roles permiten administrar todos los endpoints protegidos (`admin`), publicar eventos (`producer`) o consultar recursos y métricas (`reader`).
 
@@ -74,7 +80,7 @@ go run ./cmd/hookforge
 docker compose down
 ```
 
-El test de integración verifica conexión, migraciones idempotentes y persistencia/lectura de un evento. `docker compose down` conserva el volumen local; usa `docker compose down -v` solo si quieres borrar los datos de desarrollo.
+Los tests de integración verifican conexión, migraciones idempotentes, persistencia de eventos y el ciclo de entrega con reservas e idempotencia. `docker compose down` conserva el volumen local; usa `docker compose down -v` solo si quieres borrar los datos de desarrollo.
 
 ## Arquitectura inicial
 
@@ -99,9 +105,9 @@ El almacenamiento en memoria es el fallback local. Con `DATABASE_URL`, hookforge
 - [x] Usuarios de servicio configurados y RBAC
 - [x] Reserva y recuperación de entregas en el outbox
 - [x] Consulta de entregas y métricas por tenant
-- [ ] Workers de entrega y reintentos
-- [ ] Dead-letter queue
-- [ ] Firmas HMAC
+- [x] Workers de entrega y reintentos
+- [x] Dead-letter queue
+- [x] Firmas HMAC
 - [x] Métricas y [OpenAPI](openapi.yaml)
 
 ## Licencia
