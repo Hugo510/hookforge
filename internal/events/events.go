@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -29,12 +30,13 @@ type Event struct {
 
 // Destination is a tenant-owned webhook endpoint.
 type Destination struct {
-	ID        string    `json:"id"`
-	TenantID  string    `json:"tenant_id"`
-	Name      string    `json:"name"`
-	URL       string    `json:"url"`
-	Enabled   bool      `json:"enabled"`
-	CreatedAt time.Time `json:"created_at"`
+	EventTypes []string  `json:"event_types,omitempty"`
+	ID         string    `json:"id"`
+	TenantID   string    `json:"tenant_id"`
+	Name       string    `json:"name"`
+	URL        string    `json:"url"`
+	Enabled    bool      `json:"enabled"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 // Delivery is a durable pending delivery created by the outbox transaction.
@@ -120,7 +122,7 @@ func (s *MemoryStore) createWithOutboxLocked(event Event) error {
 	}
 	s.events[event.ID] = event
 	for _, destination := range s.destinations {
-		if destination.TenantID != event.TenantID || !destination.Enabled {
+		if destination.TenantID != event.TenantID || !destination.Enabled || (len(destination.EventTypes) > 0 && !slices.Contains(destination.EventTypes, event.Type)) {
 			continue
 		}
 		deliveryID, err := NewID()
@@ -240,6 +242,14 @@ func Validate(event Event) error {
 }
 
 func ValidateDestination(destination Destination) error {
+	if len(destination.EventTypes) > 100 {
+		return fmt.Errorf("at most 100 subscribed event types")
+	}
+	for _, kind := range destination.EventTypes {
+		if kind == "" || len(kind) > maxEventTypeLength || strings.TrimSpace(kind) != kind {
+			return fmt.Errorf("invalid subscribed event type")
+		}
+	}
 	if destination.TenantID == "" {
 		return fmt.Errorf("tenant ID is required")
 	}

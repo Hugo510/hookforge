@@ -9,7 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,13 +30,16 @@ func NewHandlerWithAuth(store events.Store, auth AuthConfig) http.Handler {
 	}
 	handler := &Handler{store: store}
 	mux := http.NewServeMux()
+	limiter := tenantLimiter{limit: auth.RateLimit, windows: make(map[string]tenantWindow)}
+	protect := func(handler http.HandlerFunc) http.Handler { return auth.Require(limiter.wrap(handler)) }
 	mux.HandleFunc("/healthz", handler.health)
 	mux.HandleFunc("/readyz", handler.ready)
-	mux.Handle("/v1/events", auth.Require(http.HandlerFunc(handler.events)))
-	mux.Handle("/v1/events/", auth.Require(http.HandlerFunc(handler.eventByID)))
-	mux.Handle("/v1/destinations", auth.Require(http.HandlerFunc(handler.destinations)))
-	mux.Handle("/v1/deliveries", auth.Require(http.HandlerFunc(handler.deliveries)))
-	mux.Handle("/metrics", auth.Require(http.HandlerFunc(handler.metrics)))
+	mux.Handle("/v1/events", protect(handler.events))
+	mux.Handle("/v1/events/", protect(handler.eventByID))
+	mux.Handle("/v1/destinations", protect(handler.destinations))
+	mux.Handle("/v1/deliveries", protect(handler.deliveries))
+	mux.Handle("/v1/deliveries/", protect(handler.replayDelivery))
+	mux.Handle("/metrics", protect(handler.metrics))
 	return requestLogging(mux)
 }
 
@@ -45,17 +48,68 @@ func (h *Handler) deliveries(writer http.ResponseWriter, request *http.Request) 
 		writeError(writer, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	store, ok := h.store.(events.DeliveryStore)
+	store, ok := h.store.(events.DeliveryOperations)
 	if !ok {
 		writeError(writer, http.StatusNotImplemented, "deliveries unavailable")
 		return
 	}
-	deliveries, err := store.ListDeliveries(request.Context(), tenantIDFromContext(request.Context()))
+	query := request.URL.Query()
+	limit, offset := 50, 0
+	var err error
+	if value := query.Get("limit"); value != "" {
+		limit, err = strconv.Atoi(value)
+		if err != nil || limit < 1 || limit > 100 {
+			writeError(writer, 400, "limit must be 1-100")
+			return
+		}
+	}
+	if value := query.Get("offset"); value != "" {
+		offset, err = strconv.Atoi(value)
+		if err != nil || offset < 0 {
+			writeError(writer, 400, "invalid offset")
+			return
+		}
+	}
+	status := query.Get("status")
+	switch status {
+	case "", "pending", "processing", "delivered", "dead":
+	default:
+		writeError(writer, 400, "invalid status")
+		return
+	}
+	deliveries, err := store.QueryDeliveries(request.Context(), tenantIDFromContext(request.Context()), events.DeliveryQuery{Status: status, EventID: query.Get("event_id"), Limit: limit, Offset: offset})
 	if err != nil {
 		writeError(writer, http.StatusInternalServerError, "could not list deliveries")
 		return
 	}
 	writeJSON(writer, http.StatusOK, deliveries)
+}
+
+func (h *Handler) replayDelivery(writer http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodPost {
+		writeError(writer, 405, "method not allowed")
+		return
+	}
+	id, ok := strings.CutSuffix(strings.TrimPrefix(request.URL.Path, "/v1/deliveries/"), "/replay")
+	if !ok || id == "" || strings.Contains(id, "/") {
+		writeError(writer, 404, "delivery not found")
+		return
+	}
+	store, ok := h.store.(events.DeliveryOperations)
+	if !ok {
+		writeError(writer, 501, "replay unavailable")
+		return
+	}
+	replayed, err := store.Replay(request.Context(), tenantIDFromContext(request.Context()), id, time.Now().UTC())
+	if err != nil {
+		writeError(writer, 500, "could not replay delivery")
+		return
+	}
+	if !replayed {
+		writeError(writer, 404, "dead delivery not found")
+		return
+	}
+	writeJSON(writer, 202, map[string]string{"status": "pending", "id": id})
 }
 
 func (h *Handler) metrics(writer http.ResponseWriter, request *http.Request) {
@@ -175,8 +229,9 @@ func (h *Handler) events(writer http.ResponseWriter, request *http.Request) {
 }
 
 type createDestinationRequest struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
+	EventTypes []string `json:"event_types"`
+	Name       string   `json:"name"`
+	URL        string   `json:"url"`
 }
 
 func (h *Handler) destinations(writer http.ResponseWriter, request *http.Request) {
@@ -200,18 +255,13 @@ func (h *Handler) destinations(writer http.ResponseWriter, request *http.Request
 			writeError(writer, http.StatusBadRequest, "request body must be valid JSON")
 			return
 		}
-		destinationURL, err := url.ParseRequestURI(strings.TrimSpace(input.URL))
-		if err != nil || (destinationURL.Scheme != "http" && destinationURL.Scheme != "https") || destinationURL.Host == "" {
-			writeError(writer, http.StatusBadRequest, "destination URL must be a valid http or https URL")
-			return
-		}
 		id, err := events.NewID()
 		if err != nil {
 			writeError(writer, http.StatusInternalServerError, "could not create destination")
 			return
 		}
 		destination := events.Destination{
-			ID: id, TenantID: tenantID, Name: strings.TrimSpace(input.Name), URL: strings.TrimSpace(input.URL), Enabled: true, CreatedAt: time.Now().UTC(),
+			ID: id, TenantID: tenantID, Name: strings.TrimSpace(input.Name), URL: strings.TrimSpace(input.URL), Enabled: true, CreatedAt: time.Now().UTC(), EventTypes: input.EventTypes,
 		}
 		if err := events.ValidateDestination(destination); err != nil {
 			writeError(writer, http.StatusBadRequest, err.Error())

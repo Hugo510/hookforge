@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -59,7 +60,12 @@ func run() error {
 			defer close(workerDone)
 			client := events.WebhookClient()
 			defer client.CloseIdleConnections()
-			events.Worker{Store: store.(events.DeliveryStore), Client: client, Secret: cfg.SigningSecret}.Run(workerCtx)
+			worker := events.Worker{Store: store.(events.DeliveryStore), Client: client, Secret: cfg.SigningSecret, Breaker: events.NewCircuitBreaker()}
+			var group sync.WaitGroup
+			for i := 0; i < cfg.Workers; i++ {
+				group.Go(func() { worker.Run(workerCtx) })
+			}
+			group.Wait()
 		}()
 	} else {
 		close(workerDone)
@@ -69,7 +75,7 @@ func run() error {
 
 	server := &http.Server{
 		Addr:              cfg.Address,
-		Handler:           api.NewHandlerWithAuth(store, api.AuthConfig{APIKey: cfg.APIKey, TenantID: cfg.TenantID, Users: cfg.Users}),
+		Handler:           api.NewHandlerWithAuth(store, api.AuthConfig{APIKey: cfg.APIKey, TenantID: cfg.TenantID, Users: cfg.Users, RateLimit: cfg.RateLimit}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}

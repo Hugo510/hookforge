@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hookforge API
-  version: 0.1.0
+  version: 1.0.0
 servers:
   - url: http://localhost:8080
 security:
@@ -84,6 +84,13 @@ paths:
                   type: string
                   format: uri
                   description: Public HTTPS destination on port 443 without embedded credentials.
+                event_types:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: string
+                    maxLength: 100
+                  description: Exact event type subscriptions. Empty or omitted matches all events.
       responses:
         '201':
           description: Destination created
@@ -91,9 +98,52 @@ paths:
           description: Invalid destination
   /v1/deliveries:
     get:
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, processing, delivered, dead]
+        - name: event_id
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
       responses:
         '200':
           description: Tenant deliveries with status and attempts
+        '400':
+          description: Invalid pagination or filter
+        '429':
+          description: Tenant rate limit exceeded
+  /v1/deliveries/{id}/replay:
+    post:
+      summary: Requeue a dead delivery (admin only)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '202':
+          description: Delivery requeued
+        '403':
+          description: Insufficient permissions
+        '404':
+          description: Dead delivery not found
   /metrics:
     get:
       responses:

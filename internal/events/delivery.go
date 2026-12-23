@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sort"
 	"time"
 )
 
@@ -48,7 +49,7 @@ func (s *MemoryStore) Finish(_ context.Context, job Job, status string, next tim
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d := s.deliveries[job.ID]
-	if d.Status != "processing" || d.Attempts != job.Attempts {
+	if d.Status != "processing" || d.Attempts != job.Attempts || !d.LeaseUntil.Equal(job.LeaseUntil) {
 		return ErrLeaseLost
 	}
 	d.Status, d.AvailableAt, d.LastError = status, next, reason
@@ -98,7 +99,111 @@ func (s *PostgresStore) Claim(ctx context.Context, now time.Time) (Job, bool, er
 }
 
 func (s *PostgresStore) Finish(ctx context.Context, job Job, status string, next time.Time, reason string) error {
-	r, err := s.db.ExecContext(ctx, `UPDATE webhook_deliveries SET status=$1,available_at=$2,last_error=$3,lease_until=NULL WHERE id=$4 AND status='processing' AND attempts=$5`, status, next, reason, job.ID, job.Attempts)
+	r, err := s.db.ExecContext(ctx, `UPDATE webhook_deliveries SET status=$1,available_at=$2,last_error=$3,lease_until=NULL WHERE id=$4 AND status='processing' AND attempts=$5 AND lease_until=$6`, status, next, reason, job.ID, job.Attempts, job.LeaseUntil)
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrLeaseLost
+	}
+	return err
+}
+
+type DeliveryQuery struct {
+	Status, EventID string
+	Limit, Offset   int
+}
+
+type DeliveryOperations interface {
+	DeliveryStore
+	QueryDeliveries(context.Context, string, DeliveryQuery) ([]Delivery, error)
+	Replay(context.Context, string, string, time.Time) (bool, error)
+	Defer(context.Context, Job, time.Time) error
+}
+
+func (s *MemoryStore) QueryDeliveries(ctx context.Context, tenant string, q DeliveryQuery) ([]Delivery, error) {
+	all, err := s.ListDeliveries(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].CreatedAt.Equal(all[j].CreatedAt) {
+			return all[i].ID < all[j].ID
+		}
+		return all[i].CreatedAt.Before(all[j].CreatedAt)
+	})
+	result := make([]Delivery, 0)
+	skipped := 0
+	for _, d := range all {
+		if (q.Status != "" && d.Status != q.Status) || (q.EventID != "" && d.EventID != q.EventID) {
+			continue
+		}
+		if skipped < q.Offset {
+			skipped++
+			continue
+		}
+		if len(result) >= q.Limit {
+			break
+		}
+		result = append(result, d)
+	}
+	return result, nil
+}
+
+func (s *PostgresStore) QueryDeliveries(ctx context.Context, tenant string, q DeliveryQuery) ([]Delivery, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,tenant_id,event_id,destination_id,status,attempts,available_at,created_at,last_error FROM webhook_deliveries WHERE tenant_id=$1 AND ($2='' OR status=$2) AND ($3='' OR event_id=$3) ORDER BY created_at,id LIMIT $4 OFFSET $5`, tenant, q.Status, q.EventID, q.Limit, q.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]Delivery, 0)
+	for rows.Next() {
+		var d Delivery
+		if err := rows.Scan(&d.ID, &d.TenantID, &d.EventID, &d.DestinationID, &d.Status, &d.Attempts, &d.AvailableAt, &d.CreatedAt, &d.LastError); err != nil {
+			return nil, err
+		}
+		result = append(result, d)
+	}
+	return result, rows.Err()
+}
+
+func (s *MemoryStore) Replay(_ context.Context, tenant, id string, now time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.deliveries[id]
+	if !ok || d.TenantID != tenant || d.Status != "dead" {
+		return false, nil
+	}
+	d.Status, d.Attempts, d.AvailableAt, d.LastError, d.LeaseUntil = "pending", 0, now, "", time.Time{}
+	s.deliveries[id] = d
+	return true, nil
+}
+
+func (s *PostgresStore) Replay(ctx context.Context, tenant, id string, now time.Time) (bool, error) {
+	r, err := s.db.ExecContext(ctx, `UPDATE webhook_deliveries SET status='pending',attempts=0,available_at=$1,last_error='',lease_until=NULL WHERE tenant_id=$2 AND id=$3 AND status='dead'`, now, tenant, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
+}
+
+// Defer returns a claimed job without consuming an attempt when its circuit is open.
+func (s *MemoryStore) Defer(_ context.Context, job Job, next time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.deliveries[job.ID]
+	if d.Status != "processing" || d.Attempts != job.Attempts || !d.LeaseUntil.Equal(job.LeaseUntil) {
+		return ErrLeaseLost
+	}
+	d.Status, d.Attempts, d.AvailableAt, d.LeaseUntil = "pending", d.Attempts-1, next, time.Time{}
+	s.deliveries[d.ID] = d
+	return nil
+}
+
+func (s *PostgresStore) Defer(ctx context.Context, job Job, next time.Time) error {
+	r, err := s.db.ExecContext(ctx, `UPDATE webhook_deliveries SET status='pending',attempts=attempts-1,available_at=$1,lease_until=NULL WHERE id=$2 AND status='processing' AND attempts=$3 AND lease_until=$4`, next, job.ID, job.Attempts, job.LeaseUntil)
 	if err != nil {
 		return err
 	}

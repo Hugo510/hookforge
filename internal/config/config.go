@@ -20,6 +20,8 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	Users           []api.User
 	SigningSecret   string
+	Workers         int
+	RateLimit       int
 }
 
 // Load reads configuration from environment variables.
@@ -51,6 +53,14 @@ func Load() (Config, error) {
 	if signingSecret != "" && (len(signingSecret) < 32 || (len(users) == 0 && os.Getenv("HOOKFORGE_API_KEY") == "")) {
 		return Config{}, fmt.Errorf("delivery worker requires a signing secret of at least 32 bytes and API authentication")
 	}
+	workers, err := strconv.Atoi(valueOrDefault("HOOKFORGE_WORKERS", "2"))
+	if err != nil || workers < 1 || workers > 16 {
+		return Config{}, fmt.Errorf("HOOKFORGE_WORKERS must be 1-16")
+	}
+	rate, err := strconv.Atoi(valueOrDefault("HOOKFORGE_RATE_LIMIT", "120"))
+	if err != nil || rate < 1 || rate > 100000 {
+		return Config{}, fmt.Errorf("HOOKFORGE_RATE_LIMIT must be 1-100000")
+	}
 	return Config{
 		Address:         ":" + port,
 		APIKey:          os.Getenv("HOOKFORGE_API_KEY"),
@@ -60,6 +70,8 @@ func Load() (Config, error) {
 		ShutdownTimeout: shutdownTimeout,
 		Users:           users,
 		SigningSecret:   signingSecret,
+		Workers:         workers,
+		RateLimit:       rate,
 	}, nil
 }
 

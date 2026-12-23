@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -51,10 +52,14 @@ func (s *PostgresStore) CreateDestination(ctx context.Context, destination Desti
 	if err := ValidateDestination(destination); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO webhook_destinations (id, tenant_id, name, url, enabled, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
-	`, destination.ID, destination.TenantID, destination.Name, destination.URL, destination.Enabled, destination.CreatedAt)
+	types, err := json.Marshal(append([]string{}, destination.EventTypes...))
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO webhook_destinations (id, tenant_id, name, url, enabled, created_at,event_types)
+		VALUES ($1, $2, $3, $4, $5, $6,$7::jsonb)
+	`, destination.ID, destination.TenantID, destination.Name, destination.URL, destination.Enabled, destination.CreatedAt, string(types))
 	if err != nil {
 		return fmt.Errorf("insert webhook destination: %w", err)
 	}
@@ -63,7 +68,7 @@ func (s *PostgresStore) CreateDestination(ctx context.Context, destination Desti
 
 func (s *PostgresStore) ListDestinations(ctx context.Context, tenantID string) ([]Destination, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, tenant_id, name, url, enabled, created_at
+		SELECT id, tenant_id, name, url, enabled, created_at,event_types
 		FROM webhook_destinations
 		WHERE tenant_id = $1
 		ORDER BY created_at ASC, id ASC
@@ -75,8 +80,12 @@ func (s *PostgresStore) ListDestinations(ctx context.Context, tenantID string) (
 	destinations := make([]Destination, 0)
 	for rows.Next() {
 		var destination Destination
-		if err := rows.Scan(&destination.ID, &destination.TenantID, &destination.Name, &destination.URL, &destination.Enabled, &destination.CreatedAt); err != nil {
+		var types []byte
+		if err := rows.Scan(&destination.ID, &destination.TenantID, &destination.Name, &destination.URL, &destination.Enabled, &destination.CreatedAt, &types); err != nil {
 			return nil, fmt.Errorf("scan webhook destination: %w", err)
+		}
+		if err := json.Unmarshal(types, &destination.EventTypes); err != nil {
+			return nil, err
 		}
 		destinations = append(destinations, destination)
 	}
@@ -189,8 +198,8 @@ func insertOutboxDeliveries(ctx context.Context, exec execer, event Event) error
 		INSERT INTO webhook_deliveries (id, tenant_id, event_id, destination_id, status, attempts, available_at, created_at)
 		SELECT $1 || ':' || id, tenant_id, $1, id, 'pending', 0, $2, $2
 		FROM webhook_destinations
-		WHERE tenant_id = $3 AND enabled = TRUE
-	`, event.ID, event.CreatedAt, event.TenantID); err != nil {
+		WHERE tenant_id = $3 AND enabled = TRUE AND (event_types='[]'::jsonb OR event_types ? $4)
+	`, event.ID, event.CreatedAt, event.TenantID, event.Type); err != nil {
 		return fmt.Errorf("insert outbox deliveries: %w", err)
 	}
 	return nil

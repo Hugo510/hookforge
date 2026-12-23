@@ -104,7 +104,10 @@ func TestPostgresDeliveryLifecycle(t *testing.T) {
 	}
 	s := NewPostgresStore(db)
 	now := time.Now().UTC()
-	if err = s.CreateDestination(ctx, Destination{ID: "d", TenantID: "t", Name: "test", URL: "https://example.test", Enabled: true, CreatedAt: now}); err != nil {
+	if err = s.CreateDestination(ctx, Destination{ID: "d", TenantID: "t", Name: "test", URL: "https://example.test", Enabled: true, CreatedAt: now, EventTypes: []string{"test"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.CreateDestination(ctx, Destination{ID: "other", TenantID: "t", Name: "other", URL: "https://example.test", Enabled: true, CreatedAt: now, EventTypes: []string{"other"}}); err != nil {
 		t.Fatal(err)
 	}
 	event := Event{ID: "e", TenantID: "t", Type: "test", Data: []byte("{}"), Status: "accepted", CreatedAt: now}
@@ -121,7 +124,27 @@ func TestPostgresDeliveryLifecycle(t *testing.T) {
 	if _, ok, err = s.Claim(ctx, now.Add(time.Second)); err != nil || ok {
 		t.Fatalf("duplicate claim: %v %v", ok, err)
 	}
-	if err = s.Finish(ctx, job, "delivered", now, ""); err != nil {
+	if err = s.Finish(ctx, job, "dead", now, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	filtered, err := s.QueryDeliveries(ctx, "t", DeliveryQuery{Status: "dead", EventID: "e", Limit: 1})
+	if err != nil || len(filtered) != 1 {
+		t.Fatalf("filtered: %+v %v", filtered, err)
+	}
+	if ok, err := s.Replay(ctx, "other", job.ID, now); ok || err != nil {
+		t.Fatal("cross-tenant replay")
+	}
+	if ok, err := s.Replay(ctx, "t", job.ID, now); !ok || err != nil {
+		t.Fatalf("replay: %v %v", ok, err)
+	}
+	second, ok, err := s.Claim(ctx, now.Add(2*time.Second))
+	if err != nil || !ok || second.ID != job.ID {
+		t.Fatalf("claim replay: %+v %v %v", second, ok, err)
+	}
+	if err = s.Finish(ctx, job, "delivered", now, ""); err != ErrLeaseLost {
+		t.Fatalf("stale finish: %v", err)
+	}
+	if err = s.Finish(ctx, second, "delivered", now, ""); err != nil {
 		t.Fatal(err)
 	}
 	list, err := s.ListDeliveries(ctx, "t")

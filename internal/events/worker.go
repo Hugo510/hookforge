@@ -75,9 +75,10 @@ func WebhookClient() *http.Client {
 }
 
 type Worker struct {
-	Store  DeliveryStore
-	Client *http.Client
-	Secret string
+	Store   DeliveryStore
+	Client  *http.Client
+	Secret  string
+	Breaker *CircuitBreaker
 }
 
 // Run processes one delivery at a time. PostgreSQL permits multiple workers to claim safely.
@@ -103,7 +104,24 @@ func (w Worker) Process(ctx context.Context) (bool, error) {
 	if err != nil || !ok {
 		return false, err
 	}
+	probe := false
+	if w.Breaker != nil {
+		allowed, isProbe, next := w.Breaker.allow(job.DestinationID, time.Now().UTC())
+		if !allowed {
+			store, ok := w.Store.(DeliveryOperations)
+			if !ok {
+				return true, errors.New("circuit requires delivery operations")
+			}
+			finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			return true, store.Defer(finishCtx, job, next)
+		}
+		probe = isProbe
+	}
 	reason := w.send(ctx, job)
+	if w.Breaker != nil {
+		w.Breaker.record(job.DestinationID, probe, reason == "", time.Now().UTC())
+	}
 	status := "delivered"
 	next := time.Now().UTC()
 	if reason != "" {

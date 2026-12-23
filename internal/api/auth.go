@@ -7,9 +7,10 @@ import (
 )
 
 type AuthConfig struct {
-	APIKey   string
-	TenantID string
-	Users    []User
+	APIKey    string
+	TenantID  string
+	Users     []User
+	RateLimit int
 }
 
 // User is a configured API principal with a tenant and an explicit role.
