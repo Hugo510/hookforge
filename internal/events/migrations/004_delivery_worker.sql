@@ -1,0 +1,2 @@
+ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ;
+ALTER TABLE webhook_deliveries ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT '';

@@ -33,6 +33,7 @@ Configuración:
 - `DATABASE_URL`: conexión PostgreSQL opcional. Si no existe, se usa memoria.
 - `HOOKFORGE_API_KEY`: API key opcional para proteger `/v1/events`.
 - `HOOKFORGE_TENANT_ID`: tenant asociado a esa API key; default `local`.
+- `HOOKFORGE_USERS_JSON`: lista JSON opcional de usuarios de servicio con `name`, `api_key`, `tenant_id` y `role` (`admin`, `producer` o `reader`). Reemplaza la autenticación de clave única cuando está configurada.
 
 Cuando `HOOKFORGE_API_KEY` está configurada, agrega `-H "X-API-Key: ..."` a las rutas `/v1/events`. Puedes enviar `Idempotency-Key` para que un reintento seguro devuelva el mismo evento en lugar de crear un duplicado.
 
@@ -47,6 +48,10 @@ curl.exe http://localhost:8080/v1/destinations
 ```
 
 Cada evento nuevo crea entregas `pending` en el outbox para los destinos habilitados del tenant. El worker de entrega y los reintentos se implementarán en el siguiente milestone.
+
+`GET /v1/deliveries` consulta las entregas del tenant y `GET /metrics` expone sus conteos por estado en formato Prometheus. Las entregas tienen una reserva temporal de un minuto, cinco intentos máximos y estado terminal `dead` cuando se agotan las reservas. La ejecución automática de envíos sigue pendiente.
+
+Los roles permiten administrar todos los endpoints protegidos (`admin`), publicar eventos (`producer`) o consultar recursos y métricas (`reader`).
 
 ## Desarrollo
 
@@ -91,11 +96,13 @@ El almacenamiento en memoria es el fallback local. Con `DATABASE_URL`, hookforge
 - [x] Contexto de tenant y autenticación por API key
 - [x] Idempotency keys para reintentos seguros
 - [x] Destinos webhook y outbox transaccional
-- [ ] Usuarios y RBAC
+- [x] Usuarios de servicio configurados y RBAC
+- [x] Reserva y recuperación de entregas en el outbox
+- [x] Consulta de entregas y métricas por tenant
 - [ ] Workers de entrega y reintentos
 - [ ] Dead-letter queue
 - [ ] Firmas HMAC
-- [ ] Métricas y OpenAPI
+- [x] Métricas y [OpenAPI](openapi.yaml)
 
 ## Licencia
 

@@ -47,6 +47,8 @@ type Delivery struct {
 	Attempts      int       `json:"attempts"`
 	AvailableAt   time.Time `json:"available_at"`
 	CreatedAt     time.Time `json:"created_at"`
+	LeaseUntil    time.Time `json:"-"`
+	LastError     string    `json:"last_error,omitempty"`
 }
 
 // Store persists events. The first implementation is in memory; PostgreSQL

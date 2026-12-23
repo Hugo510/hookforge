@@ -120,6 +120,10 @@ func (s *PostgresStore) createIdempotent(ctx context.Context, event Event, key, 
 	defer tx.Rollback()
 
 	var existingHash, existingEventID string
+	// Serialize first use of the same key, including when no row exists yet.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, event.TenantID, key); err != nil {
+		return Event{}, false, fmt.Errorf("lock idempotency key: %w", err)
+	}
 	err = tx.QueryRowContext(ctx, `
 		SELECT request_hash, event_id
 		FROM idempotency_keys

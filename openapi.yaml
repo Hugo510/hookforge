@@ -1,0 +1,110 @@
+openapi: 3.1.0
+info:
+  title: Hookforge API
+  version: 0.1.0
+servers:
+  - url: http://localhost:8080
+security:
+  - ApiKey: []
+  - {}
+paths:
+  /healthz:
+    get:
+      security: []
+      responses:
+        '200':
+          description: Service is running
+  /readyz:
+    get:
+      security: []
+      responses:
+        '200':
+          description: Service is ready
+  /v1/events:
+    post:
+      summary: Accept an event
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          schema:
+            type: string
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, data]
+              properties:
+                type:
+                  type: string
+                  maxLength: 100
+                data: {}
+      responses:
+        '201':
+          description: Event accepted
+        '200':
+          description: Existing event replayed
+        '400':
+          description: Invalid request
+        '409':
+          description: Idempotency key conflict
+  /v1/events/{id}:
+    get:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Event
+        '404':
+          description: Event not found
+  /v1/destinations:
+    get:
+      responses:
+        '200':
+          description: Tenant destinations
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, url]
+              properties:
+                name:
+                  type: string
+                  maxLength: 100
+                url:
+                  type: string
+                  format: uri
+      responses:
+        '201':
+          description: Destination created
+        '400':
+          description: Invalid destination
+  /v1/deliveries:
+    get:
+      responses:
+        '200':
+          description: Tenant deliveries with status and attempts
+  /metrics:
+    get:
+      responses:
+        '200':
+          description: Tenant delivery counts by status
+          content:
+            text/plain:
+              schema:
+                type: string
+components:
+  securitySchemes:
+    ApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key

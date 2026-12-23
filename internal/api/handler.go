@@ -35,7 +35,53 @@ func NewHandlerWithAuth(store events.Store, auth AuthConfig) http.Handler {
 	mux.Handle("/v1/events", auth.Require(http.HandlerFunc(handler.events)))
 	mux.Handle("/v1/events/", auth.Require(http.HandlerFunc(handler.eventByID)))
 	mux.Handle("/v1/destinations", auth.Require(http.HandlerFunc(handler.destinations)))
+	mux.Handle("/v1/deliveries", auth.Require(http.HandlerFunc(handler.deliveries)))
+	mux.Handle("/metrics", auth.Require(http.HandlerFunc(handler.metrics)))
 	return requestLogging(mux)
+}
+
+func (h *Handler) deliveries(writer http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodGet {
+		writeError(writer, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	store, ok := h.store.(events.DeliveryStore)
+	if !ok {
+		writeError(writer, http.StatusNotImplemented, "deliveries unavailable")
+		return
+	}
+	deliveries, err := store.ListDeliveries(request.Context(), tenantIDFromContext(request.Context()))
+	if err != nil {
+		writeError(writer, http.StatusInternalServerError, "could not list deliveries")
+		return
+	}
+	writeJSON(writer, http.StatusOK, deliveries)
+}
+
+func (h *Handler) metrics(writer http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodGet {
+		writeError(writer, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	store, ok := h.store.(events.DeliveryStore)
+	if !ok {
+		writeError(writer, http.StatusNotImplemented, "metrics unavailable")
+		return
+	}
+	deliveries, err := store.ListDeliveries(request.Context(), tenantIDFromContext(request.Context()))
+	if err != nil {
+		writeError(writer, http.StatusInternalServerError, "could not list deliveries")
+		return
+	}
+	counts := make(map[string]int)
+	for _, d := range deliveries {
+		counts[d.Status]++
+	}
+	writer.Header().Set("Content-Type", "text/plain; version=0.0.4")
+	fmt.Fprintln(writer, "# TYPE hookforge_deliveries gauge")
+	for _, status := range []string{"pending", "processing", "delivered", "dead"} {
+		fmt.Fprintf(writer, "hookforge_deliveries{status=%q} %d\n", status, counts[status])
+	}
 }
 
 type createEventRequest struct {
